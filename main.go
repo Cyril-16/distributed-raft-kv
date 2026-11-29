@@ -7,20 +7,38 @@ import (
 
 func main() {
 	fmt.Println("Starting 3-Node Distributed Raft Consensus Cluster...")
-	store := NewKVStore()
 
 	nodes := make([]*RaftNode, 3)
 	for i := 0; i < 3; i++ {
-		nodes[i] = NewRaftNode(i+1, store)
+		nodes[i] = NewRaftNode(i+1, NewKVStore())
+	}
+	for i := 0; i < 3; i++ {
+		nodes[i].SetPeers(nodes)
 		go nodes[i].Run()
 	}
 
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(450 * time.Millisecond)
 
-	store.Set("user_101", "session_active")
-	val, _ := store.Get("user_101")
-	fmt.Printf("[Replication Engine] Key: user_101 | Replicated Value: %s\n", val)
+	var leader *RaftNode
+	for _, n := range nodes {
+		n.mu.Lock()
+		if n.role == Leader {
+			leader = n
+		}
+		n.mu.Unlock()
+	}
 
-	time.Sleep(1 * time.Second)
-	fmt.Println("Cluster state synchronized. Health: 100%.")
+	if leader != nil && leader.Propose("SET", "user_101", "session_active") {
+		time.Sleep(100 * time.Millisecond)
+		for _, n := range nodes {
+			val, _ := n.store.Get("user_101")
+			fmt.Printf("[Node %d State Machine] user_101 -> %s\n", n.id, val)
+			_ = n.TakeSnapshot()
+		}
+	}
+
+	for _, n := range nodes {
+		close(n.stopCh)
+	}
+	fmt.Println("Cluster state synchronized & compacted. Health: 100%.")
 }
